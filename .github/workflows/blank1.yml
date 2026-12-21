@@ -1,0 +1,66 @@
+name: Compilar LoquendoLab (.exe)
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, x86]
+
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v4
+
+      - name: Buscar el script de la app
+        shell: pwsh
+        run: |
+          Write-Host "Archivos .py encontrados en el repositorio:"
+          Get-ChildItem -Recurse -File -Filter *.py | ForEach-Object { Write-Host " - $($_.FullName)" }
+          $f = Get-ChildItem -Recurse -File -Filter *.py |
+               Where-Object { Select-String -Path $_.FullName -Pattern 'LOQUENDO LAB' -Quiet } |
+               Select-Object -First 1
+          if (-not $f) {
+            Write-Error "No encontré el script de la app. Subí loquendo_lab.py al repositorio."
+            exit 1
+          }
+          Write-Host "Usando: $($f.FullName)"
+          "SCRIPT=$($f.FullName)" >> $env:GITHUB_ENV
+
+      - name: Instalar Python ${{ matrix.arch }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: ${{ matrix.arch }}
+
+      - name: Instalar PyInstaller
+        run: python -m pip install --upgrade pip pyinstaller numpy
+
+      - name: Crear el ejecutable
+        shell: pwsh
+        run: pyinstaller --onefile --windowed --name LoquendoLab "$env:SCRIPT"
+
+      - name: Renombrar según la arquitectura
+        shell: pwsh
+        run: Move-Item dist/LoquendoLab.exe dist/LoquendoLab-${{ matrix.arch }}.exe
+
+      - name: Guardar el .exe como artefacto
+        uses: actions/upload-artifact@v4
+        with:
+          name: LoquendoLab-${{ matrix.arch }}
+          path: dist/LoquendoLab-${{ matrix.arch }}.exe
+
+      - name: Publicar en Releases (solo con tags v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/LoquendoLab-${{ matrix.arch }}.exe
